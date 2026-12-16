@@ -41,8 +41,8 @@ Values must be within 0-59, a range must not run backwards, a step must be posit
 must not be larger than the range.
 
 The remaining five fields, a leading `TZ=` line, `#` comment lines, blank lines, multi-line specs (one entry per
-line, a build starts when any entry matches) and aliases such as `@hourly`, `@daily` or `@midnight` behave exactly as
-in the built-in "Build periodically" trigger. See the
+line, a build starts when any entry matches) and aliases such as `@hourly`, `@daily` or `@midnight` work as in the
+built-in "Build periodically" trigger. See the
 [Jenkins cron syntax](https://www.jenkins.io/doc/book/pipeline/syntax/#cron-syntax). Aliases fire at a hashed second.
 
 Not supported: `?`, `L`, `W`, `#` (nth weekday), and month or day names.
