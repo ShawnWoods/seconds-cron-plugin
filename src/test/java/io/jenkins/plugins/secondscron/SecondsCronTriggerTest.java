@@ -20,6 +20,9 @@ import hudson.model.ParametersDefinitionProperty;
 import hudson.model.Queue;
 import hudson.model.StringParameterDefinition;
 import hudson.model.StringParameterValue;
+import hudson.model.User;
+import hudson.security.ACL;
+import hudson.security.ACLContext;
 import hudson.triggers.TimerTrigger;
 import hudson.triggers.Trigger;
 import hudson.triggers.TriggerDescriptor;
@@ -38,6 +41,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.logging.Level;
 import javax.xml.transform.stream.StreamSource;
+import jenkins.model.Jenkins;
 import jenkins.model.ParameterizedJobMixIn;
 import org.htmlunit.html.HtmlCheckBoxInput;
 import org.htmlunit.html.HtmlForm;
@@ -49,6 +53,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.LogRecorder;
+import org.jvnet.hudson.test.MockAuthorizationStrategy;
 import org.jvnet.hudson.test.TestExtension;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 import org.kohsuke.stapler.DataBoundConstructor;
@@ -62,6 +67,7 @@ class SecondsCronTriggerTest {
     private static final Duration CHECK_IN_PROGRESS_ALLOWANCE = Duration.ofMillis(500);
     private static final String EVERY_SECOND = "* * * * * *";
     private static final String EVERY_OTHER_SECOND_HASHED = "H/2 * * * * *";
+    private static final String INVALID_SCHEDULE = "61 * * * * *";
     private static final String JOB_HASHED_TO_ODD_SECONDS = "odd-seconds";
     private static final String UNSCHEDULABLE_JOB = "unschedulable";
     private static final int MORE_JOBS_THAN_TIMER_THREADS = 12;
@@ -336,15 +342,39 @@ class SecondsCronTriggerTest {
         assertEquals(FormValidation.Kind.OK, ok.kind);
         assertTrue(ok.getMessage().contains(" and then at "), ok.getMessage());
         assertNotEquals(
-                descriptor.doCheckSchedule("H H H * * *", null).getMessage(),
+                descriptor
+                        .doCheckSchedule("H H H * * *", j.createFreeStyleProject())
+                        .getMessage(),
                 descriptor.doCheckSchedule("H H H * * *", project).getMessage());
 
-        assertEquals(FormValidation.Kind.OK, descriptor.doCheckSchedule("*/10 * * * * *", null).kind);
         assertEquals(FormValidation.Kind.WARNING, descriptor.doCheckSchedule("", project).kind);
         assertEquals(FormValidation.Kind.WARNING, descriptor.doCheckSchedule("# only a comment", project).kind);
         assertEquals(FormValidation.Kind.WARNING, descriptor.doCheckSchedule("0 0 0 31 2 *", project).kind);
-        assertEquals(FormValidation.Kind.ERROR, descriptor.doCheckSchedule("61 * * * * *", project).kind);
+        assertEquals(FormValidation.Kind.ERROR, descriptor.doCheckSchedule(INVALID_SCHEDULE, project).kind);
         assertEquals(FormValidation.Kind.ERROR, descriptor.doCheckSchedule("H * * * *", project).kind);
+    }
+
+    @Test
+    void formValidationAnswersOnlyUsersWhoCanConfigureTheJob() throws Exception {
+        SecondsCronTrigger.DescriptorImpl descriptor =
+                j.jenkins.getDescriptorByType(SecondsCronTrigger.DescriptorImpl.class);
+        FreeStyleProject project = j.createFreeStyleProject();
+        j.jenkins.setSecurityRealm(j.createDummySecurityRealm());
+        j.jenkins.setAuthorizationStrategy(new MockAuthorizationStrategy()
+                .grant(Jenkins.READ, Item.READ)
+                .everywhere()
+                .to("reader", "editor")
+                .grant(Item.CONFIGURE)
+                .everywhere()
+                .to("editor"));
+
+        try (ACLContext reader = ACL.as(User.getOrCreateByIdOrFullName("reader"))) {
+            assertSame(FormValidation.ok(), descriptor.doCheckSchedule(INVALID_SCHEDULE, project));
+        }
+        try (ACLContext editor = ACL.as(User.getOrCreateByIdOrFullName("editor"))) {
+            assertEquals(FormValidation.Kind.ERROR, descriptor.doCheckSchedule(INVALID_SCHEDULE, project).kind);
+            assertSame(FormValidation.ok(), descriptor.doCheckSchedule(INVALID_SCHEDULE, null));
+        }
     }
 
     @Test

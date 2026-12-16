@@ -5,8 +5,6 @@ field at the front: the second of the minute. The built-in trigger cannot schedu
 this trigger can schedule builds down to one-second intervals while keeping the familiar Jenkins cron syntax for
 everything else.
 
-Requires Jenkins 2.528.3 or newer.
-
 ## Schedule syntax
 
 Each entry has six fields separated by spaces or tabs:
@@ -117,20 +115,6 @@ or check out a fresh copy on every run. A schedule changed in the Jenkinsfile ta
   scheduled second.
 - An invalid schedule is rejected when the job is saved, and a Pipeline using one fails with the parse error. In a
   `config.xml` written by hand or posted to Jenkins, it is ignored with a warning in the Jenkins log.
-
-## Building from source
-
-Requires JDK 21 or newer.
-
-```
-./mvnw verify
-```
-
-On Windows, use `mvnw.cmd verify`. To start a local Jenkins with the plugin installed:
-
-```
-./mvnw hpi:run
-```
 
 ## Issues and contributing
 

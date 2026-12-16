@@ -74,13 +74,14 @@ public final class SecondsCronTrigger extends Trigger<BuildableItem> implements 
 
     @Override
     public void run() {
-        if (job == null) {
+        BuildableItem item = job;
+        if (item == null) {
             return;
         }
         try {
-            job.scheduleBuild(0, new TimerTrigger.TimerTriggerCause());
+            item.scheduleBuild(0, new TimerTrigger.TimerTriggerCause());
         } catch (Throwable e) {
-            LOGGER.log(Level.WARNING, e, () -> "Failed to run the seconds cron trigger of " + job.getFullName());
+            LOGGER.log(Level.WARNING, e, () -> "Failed to run the seconds cron trigger of " + item.getFullName());
         }
     }
 
@@ -148,9 +149,12 @@ public final class SecondsCronTrigger extends Trigger<BuildableItem> implements 
 
         @POST
         public FormValidation doCheckSchedule(@QueryParameter String value, @AncestorInPath Item item) {
+            if (item == null || !item.hasPermission(Item.CONFIGURE)) {
+                return FormValidation.ok();
+            }
             Schedule parsed;
             try {
-                parsed = Schedule.parse(Util.fixNull(value), item == null ? null : Hash.from(item.getFullName()));
+                parsed = Schedule.parse(Util.fixNull(value), Hash.from(item.getFullName()));
             } catch (IllegalArgumentException e) {
                 return FormValidation.error(e.getMessage());
             }
