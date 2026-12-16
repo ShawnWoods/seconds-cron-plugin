@@ -1,0 +1,32 @@
+<div>
+  <p>
+    Each line is a schedule entry made of six fields separated by whitespace:
+    <code>SECOND MINUTE HOUR DOM MONTH DOW</code>.
+    A build is started whenever any entry matches.
+  </p>
+  <p>
+    The <code>SECOND</code> field accepts the values 0&ndash;59 and the same syntax as the other fields:
+    a value <code>N</code>, a range <code>N-M</code>, steps <code>N-M/S</code> and <code>*/S</code>,
+    any second <code>*</code>, a hashed second <code>H</code>, <code>H/S</code>, <code>H(N-M)</code> and
+    <code>H(N-M)/S</code>, and comma-separated lists of these.
+  </p>
+  <p>Examples:</p>
+  <pre>
+# every second
+* * * * * *
+# every 15 seconds
+*/15 * * * * *
+# at seconds 0 and 30 of every minute during working hours on weekdays
+0,30 * 9-17 * * 1-5
+# once a minute at a stable, hashed second
+H * * * * *
+# every 10 seconds, starting at a hashed offset
+H/10 * * * * *
+# once a day at 08:15:45
+45 15 8 * * *</pre>
+  <p>
+    The other five fields, a leading <code>TZ=</code> line, comments starting with <code>#</code> and
+    aliases such as <code>@hourly</code> work exactly as in "Build periodically".
+    Aliases fire at a hashed second.
+  </p>
+</div>

@@ -1,0 +1,5 @@
+<?jelly escape-by-default='true'?>
+<div>
+  Adds a "Build periodically with seconds" trigger that schedules jobs with a six-field cron expression
+  whose first field is the second of the minute.
+</div>
