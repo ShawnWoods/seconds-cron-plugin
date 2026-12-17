@@ -13,6 +13,7 @@ import hudson.ExtensionList;
 import hudson.model.Action;
 import hudson.model.BuildableItem;
 import hudson.model.CauseAction;
+import hudson.model.Computer;
 import hudson.model.FreeStyleBuild;
 import hudson.model.FreeStyleProject;
 import hudson.model.Item;
@@ -33,10 +34,15 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.logging.Level;
@@ -240,6 +246,65 @@ class SecondsCronTriggerTest {
     }
 
     @Test
+    void checkThatRunsIntoTheNextSecondIsFollowedByAnotherAtOnce() throws Exception {
+        SecondsCronTrigger.Ticker ticker = new SecondsCronTrigger.Ticker();
+        long secondOfTheCheck = System.currentTimeMillis() / MILLIS_PER_SECOND;
+
+        awaitCondition(() -> System.currentTimeMillis() / MILLIS_PER_SECOND > secondOfTheCheck);
+
+        assertEquals(1, ticker.getRecurrencePeriod());
+    }
+
+    @Test
+    void newTriggerIsNotDueForTimesBeforeItWasAdded() throws Exception {
+        FreeStyleProject project = j.createFreeStyleProject();
+        SecondsCronTrigger trigger = triggerOnlyTheTestChecks(project);
+        long now = System.currentTimeMillis();
+
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            trigger.check(now, now, executor);
+        }
+
+        assertEquals(0, firesOf(project).size());
+    }
+
+    @Test
+    void fireTimeWithoutAFreeThreadIsMadeUpFor() throws Exception {
+        FreeStyleProject project = j.createFreeStyleProject();
+        SecondsCronTrigger trigger = triggerOnlyTheTestChecks(project);
+        ExecutorService outOfThreads = Executors.newCachedThreadPool(task -> {
+            throw new OutOfMemoryError("unable to create native thread");
+        });
+        long now = System.currentTimeMillis();
+
+        assertThrows(OutOfMemoryError.class, () -> trigger.check(now - MILLIS_PER_SECOND, now, outOfThreads));
+        trigger.check(now, now, Computer.threadPoolForRemoting);
+
+        awaitCondition(() -> firesOf(project).size() == 1);
+    }
+
+    @Test
+    void fireTimesDuringASlowRunAreMadeUpForByOneRun() throws Exception {
+        FreeStyleProject project = j.createFreeStyleProject();
+        SecondsCronTrigger trigger = triggerOnlyTheTestChecks(project);
+        CountDownLatch slowness = new CountDownLatch(1);
+        ExecutorService slowExecutor = Executors.newSingleThreadExecutor();
+        slowExecutor.submit(() -> slowness.await(TIMEOUT.toSeconds(), TimeUnit.SECONDS));
+        long now = System.currentTimeMillis();
+
+        trigger.check(now - MILLIS_PER_SECOND, now, slowExecutor);
+        trigger.check(now, now + MILLIS_PER_SECOND, slowExecutor);
+        trigger.check(now + MILLIS_PER_SECOND, now + 2 * MILLIS_PER_SECOND, slowExecutor);
+        slowness.countDown();
+        slowExecutor.submit(() -> {}).get();
+        assertEquals(1, firesOf(project).size());
+
+        trigger.check(now + 2 * MILLIS_PER_SECOND, now + 2 * MILLIS_PER_SECOND, slowExecutor);
+        slowExecutor.close();
+        assertEquals(2, firesOf(project).size());
+    }
+
+    @Test
     void jobsThatAreSlowToScheduleAndFailHoldUpOnlyThemselves() throws Exception {
         try (LogRecorder log = new LogRecorder()
                 .record(SecondsCronTrigger.class, Level.WARNING)
@@ -322,6 +387,22 @@ class SecondsCronTriggerTest {
         assertNotSame(project, reloaded);
         assertFiresInEverySecondSince(reloaded, reloadStartedAt);
         assertNoSlotFiredTwice(reloaded);
+    }
+
+    @Test
+    void fireTimeThatPassesWhileTheJobIsUpdatedIsMadeUpFor() throws Exception {
+        FreeStyleProject project = j.createFreeStyleProject();
+        project.addTrigger(new SlowStartingTrigger());
+        ZonedDateTime duringTheUpdate = ZonedDateTime.now().plus(SlowStartingTrigger.START_DURATION.minusSeconds(1));
+        SecondsCronTrigger trigger =
+                new SecondsCronTrigger(duringTheUpdate.getSecond() + " " + duringTheUpdate.getMinute() + " * * * *");
+        trigger.start(project, true);
+        project.addTrigger(trigger);
+
+        project.updateByXml(
+                new StreamSource(new StringReader(project.getConfigFile().asString())));
+
+        awaitCondition(() -> !firesOf(project).isEmpty());
     }
 
     @Test
@@ -411,6 +492,12 @@ class SecondsCronTriggerTest {
         project.addTrigger(trigger);
         trigger.start(project, true);
         awaitCondition(() -> project.getLastBuild() != null);
+        return trigger;
+    }
+
+    private static SecondsCronTrigger triggerOnlyTheTestChecks(FreeStyleProject project) {
+        SecondsCronTrigger trigger = new SecondsCronTrigger(EVERY_SECOND);
+        trigger.start(project, true);
         return trigger;
     }
 
@@ -553,7 +640,10 @@ class SecondsCronTriggerTest {
             }
         }
 
-        @TestExtension("reloadingFromDiskHandsTheScheduleToTheReloadedJob")
+        @TestExtension({
+            "reloadingFromDiskHandsTheScheduleToTheReloadedJob",
+            "fireTimeThatPassesWhileTheJobIsUpdatedIsMadeUpFor"
+        })
         public static final class DescriptorImpl extends TriggerDescriptor {
 
             @Override

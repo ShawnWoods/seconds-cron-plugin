@@ -12,13 +12,14 @@ import hudson.triggers.TimerTrigger;
 import hudson.triggers.Trigger;
 import hudson.triggers.TriggerDescriptor;
 import hudson.util.FormValidation;
-import hudson.util.SequentialExecutionQueue;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 import java.util.OptionalLong;
-import java.util.concurrent.Executor;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import jenkins.model.Jenkins;
@@ -37,6 +38,8 @@ public final class SecondsCronTrigger extends Trigger<BuildableItem> implements 
     private final String schedule;
 
     private transient volatile Schedule parsedSchedule = Schedule.EMPTY;
+    private transient Future<?> lastRun = CompletableFuture.completedFuture(null);
+    private transient long checkedUntil;
 
     @DataBoundConstructor
     public SecondsCronTrigger(String schedule) {
@@ -86,6 +89,23 @@ public final class SecondsCronTrigger extends Trigger<BuildableItem> implements 
     }
 
     /**
+     * Runs this trigger on another thread if it was due since it was last checked. While it has not started, is still
+     * running or gets no thread, it counts as not checked, so that one run makes up for all the times it missed.
+     */
+    void check(long previousCheck, long now, ExecutorService executor) {
+        if (checkedUntil == 0) {
+            checkedUntil = previousCheck;
+        }
+        if (parsedSchedule.isEmpty() || !lastRun.isDone()) {
+            return;
+        }
+        if (parsedSchedule.firesWithin(checkedUntil, now)) {
+            lastRun = executor.submit(this);
+        }
+        checkedUntil = now;
+    }
+
+    /**
      * Checks the seconds triggers of all jobs at every full second, as core checks its cron triggers every minute.
      * Due triggers run on other threads, so a job that is slow to schedule holds up only itself.
      */
@@ -94,12 +114,13 @@ public final class SecondsCronTrigger extends Trigger<BuildableItem> implements 
 
         private static final long MILLIS_PER_SECOND = 1000L;
 
-        private final Executor dueTriggers = new SequentialExecutionQueue(Computer.threadPoolForRemoting);
         private long lastCheck = System.currentTimeMillis();
 
         @Override
         public long getRecurrencePeriod() {
-            return MILLIS_PER_SECOND - System.currentTimeMillis() % MILLIS_PER_SECOND;
+            // Counts from the last check, because a check that starts just before a full second can end after it.
+            long nextSecond = (lastCheck / MILLIS_PER_SECOND + 1) * MILLIS_PER_SECOND;
+            return Math.clamp(nextSecond - System.currentTimeMillis(), 1, MILLIS_PER_SECOND);
         }
 
         @Override
@@ -115,9 +136,8 @@ public final class SecondsCronTrigger extends Trigger<BuildableItem> implements 
             try {
                 for (TriggeredItem item : jenkins.allItems(TriggeredItem.class)) {
                     for (Trigger<?> trigger : item.getTriggers().values()) {
-                        if (trigger instanceof SecondsCronTrigger secondsCron
-                                && secondsCron.parsedSchedule.firesWithin(previousCheck, lastCheck)) {
-                            dueTriggers.execute(secondsCron);
+                        if (trigger instanceof SecondsCronTrigger secondsCron) {
+                            secondsCron.check(previousCheck, lastCheck, Computer.threadPoolForRemoting);
                         }
                     }
                 }
